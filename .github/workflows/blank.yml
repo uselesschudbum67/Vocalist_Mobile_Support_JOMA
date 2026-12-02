@@ -1,0 +1,902 @@
+
+-- MOBILE CONTROLLER V5
+-- Delta Executor | Android
+--
+-- BLUE: LMB press / hold / release
+-- RED: RMB press / hold / release
+-- LEFT: Custom mobile movement joystick
+-- RIGHT: Manual Sprint (hold LeftShift)
+--
+-- AUTO SPRINT:
+-- Activates when an alive Adversary is within 30 studs.
+-- Manual Sprint overrides automatic sprint.
+-- Manually releasing Sprint suppresses auto sprint
+-- until ALL Adversaries leave the 30-stud range.
+--
+-- LMB/RMB: Independent dragging and resizing
+-- SPRINT: Draggable using MOVE handle
+-- LOCK BUTTON: Locks/unlocks dragging and resizing
+
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local CoreGui = game:GetService("CoreGui")
+local RunService = game:GetService("RunService")
+
+local Player = Players.LocalPlayer
+
+-- Original working LMB functions
+local M1P = mouse1press
+local M1R = mouse1release
+
+if type(M1P) ~= "function" or type(M1R) ~= "function" then
+    warn("LMB functions unavailable")
+    return
+end
+
+-- Initialize RMB VirtualInput
+local virtualInput
+
+local success, result = pcall(function()
+    return UIS:CreateVirtualInput()
+end)
+
+if success then
+    virtualInput = result
+else
+    warn("VirtualInput initialization failed:", result)
+end
+
+-- Cleanup previous controller
+local old = CoreGui:FindFirstChild("MobileMouseController")
+if old then old:Destroy() end
+
+-- Main GUI
+local GUI = Instance.new("ScreenGui")
+GUI.Name = "MobileMouseController"
+GUI.ResetOnSpawn = false
+GUI.IgnoreGuiInset = true
+GUI.Parent = CoreGui
+
+local function corner(object, radius)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, radius)
+    c.Parent = object
+end
+
+local function makeFrame(name, size, position, color)
+    local f = Instance.new("Frame")
+    f.Name = name
+    f.Size = size
+    f.Position = position
+    f.BackgroundColor3 = color
+    f.BorderSizePixel = 0
+    f.Parent = GUI
+    return f
+end
+
+-- =====================================
+-- DRAG LOCK STATE
+-- =====================================
+
+local dragUnlocked = false
+
+-- =====================================
+-- STATUS PANEL
+-- =====================================
+
+local Main = makeFrame(
+    "Main",
+    UDim2.fromOffset(250,55),
+    UDim2.new(0.5,-125,0.55,0),
+    Color3.fromRGB(27,27,32)
+)
+
+corner(Main,12)
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1,-16,0,27)
+Title.Position = UDim2.fromOffset(8,0)
+Title.BackgroundTransparency = 1
+Title.Text = "MOBILE CONTROLLER"
+Title.TextColor3 = Color3.new(1,1,1)
+Title.Font = Enum.Font.GothamBold
+Title.TextSize = 12
+Title.Parent = Main
+
+local Status = Instance.new("TextLabel")
+Status.Size = UDim2.new(1,-16,0,18)
+Status.Position = UDim2.new(0,8,1,-19)
+Status.BackgroundTransparency = 1
+Status.TextSize = 10
+Status.Font = Enum.Font.Gotham
+Status.TextColor3 = virtualInput
+    and Color3.fromRGB(100,220,130)
+    or Color3.fromRGB(255,100,100)
+Status.Text = virtualInput
+    and "RMB INITIALIZED"
+    or "RMB UNAVAILABLE"
+Status.Parent = Main
+
+-- =====================================
+-- INDEPENDENT NOTE BUTTONS
+-- =====================================
+
+local MIN_BUTTON_SIZE = 70
+local MAX_BUTTON_SIZE = 160
+local DEFAULT_BUTTON_SIZE = 100
+
+local function makeNoteButton(name, color, position)
+    local button = Instance.new("TextButton")
+    button.Name = name
+    button.Size = UDim2.fromOffset(
+        DEFAULT_BUTTON_SIZE,
+        DEFAULT_BUTTON_SIZE
+    )
+    button.Position = position
+    button.BackgroundColor3 = color
+    button.Text = name
+    button.TextColor3 = Color3.new(1,1,1)
+    button.TextSize = 22
+    button.Font = Enum.Font.GothamBold
+    button.AutoButtonColor = false
+    button.BorderSizePixel = 0
+    button.ZIndex = 2
+    button.Parent = GUI
+
+    corner(button,12)
+
+    local dragHandle = Instance.new("TextButton")
+    dragHandle.Name = "DragHandle"
+    dragHandle.Size = UDim2.new(1,-8,0,22)
+    dragHandle.Position = UDim2.fromOffset(4,4)
+    dragHandle.BackgroundColor3 = Color3.fromRGB(25,25,30)
+    dragHandle.BackgroundTransparency = 0.15
+    dragHandle.Text = "MOVE"
+    dragHandle.TextColor3 = Color3.new(1,1,1)
+    dragHandle.TextSize = 10
+    dragHandle.Font = Enum.Font.GothamBold
+    dragHandle.AutoButtonColor = false
+    dragHandle.BorderSizePixel = 0
+    dragHandle.ZIndex = 3
+    dragHandle.Parent = button
+
+    corner(dragHandle,6)
+
+    local resizeHandle = Instance.new("TextButton")
+    resizeHandle.Name = "ResizeHandle"
+    resizeHandle.Size = UDim2.fromOffset(24,24)
+    resizeHandle.Position = UDim2.new(1,-26,1,-26)
+    resizeHandle.BackgroundColor3 = Color3.fromRGB(25,25,30)
+    resizeHandle.BackgroundTransparency = 0.1
+    resizeHandle.Text = "↘"
+    resizeHandle.TextColor3 = Color3.new(1,1,1)
+    resizeHandle.TextSize = 16
+    resizeHandle.Font = Enum.Font.GothamBold
+    resizeHandle.AutoButtonColor = false
+    resizeHandle.BorderSizePixel = 0
+    resizeHandle.ZIndex = 4
+    resizeHandle.Parent = button
+
+    corner(resizeHandle,6)
+
+    return button, dragHandle, resizeHandle
+end
+
+local Blue, BlueDrag, BlueResize = makeNoteButton(
+    "LMB",
+    Color3.fromRGB(35,110,235),
+    UDim2.new(0.5,-115,0.40,0)
+)
+
+local Red, RedDrag, RedResize = makeNoteButton(
+    "RMB",
+    Color3.fromRGB(220,55,55),
+    UDim2.new(0.5,15,0.40,0)
+)
+
+-- =====================================
+-- INDIVIDUAL DRAGGING AND RESIZING
+-- =====================================
+
+local function setupButtonManipulation(button, dragHandle, resizeHandle)
+    local dragging = false
+    local resizing = false
+
+    local activeInput = nil
+    local startPosition = nil
+    local startSize = nil
+    local startTouchPosition = nil
+
+    dragHandle.InputBegan:Connect(function(input)
+        if input.UserInputType ~= Enum.UserInputType.Touch then
+            return
+        end
+
+        if not dragUnlocked then return end
+        if dragging or resizing then return end
+
+        dragging = true
+        activeInput = input
+        startTouchPosition = input.Position
+        startPosition = button.Position
+    end)
+
+    resizeHandle.InputBegan:Connect(function(input)
+        if input.UserInputType ~= Enum.UserInputType.Touch then
+            return
+        end
+
+        if not dragUnlocked then return end
+        if dragging or resizing then return end
+
+        resizing = true
+        activeInput = input
+        startTouchPosition = input.Position
+        startSize = button.Size
+    end)
+
+    UIS.InputChanged:Connect(function(input)
+        if input ~= activeInput then return end
+
+        if not dragUnlocked then
+            dragging = false
+            resizing = false
+            activeInput = nil
+            return
+        end
+
+        local delta = input.Position - startTouchPosition
+
+        if dragging then
+            button.Position = UDim2.new(
+                startPosition.X.Scale,
+                startPosition.X.Offset + delta.X,
+                startPosition.Y.Scale,
+                startPosition.Y.Offset + delta.Y
+            )
+
+        elseif resizing then
+            local change
+
+            if math.abs(delta.X) > math.abs(delta.Y) then
+                change = delta.X
+            else
+                change = delta.Y
+            end
+
+            local newSize = math.clamp(
+                startSize.X.Offset + change,
+                MIN_BUTTON_SIZE,
+                MAX_BUTTON_SIZE
+            )
+
+            button.Size = UDim2.fromOffset(newSize,newSize)
+        end
+    end)
+
+    UIS.InputEnded:Connect(function(input)
+        if input == activeInput then
+            dragging = false
+            resizing = false
+            activeInput = nil
+        end
+    end)
+end
+
+setupButtonManipulation(Blue,BlueDrag,BlueResize)
+setupButtonManipulation(Red,RedDrag,RedResize)
+
+-- =====================================
+-- RMB IMPLEMENTATION
+-- =====================================
+
+local function sendRMB(down)
+    if not virtualInput then return false end
+
+    local camera = workspace.CurrentCamera
+    if not camera then return false end
+
+    local position = camera.ViewportSize / 2
+
+    local ok, err = pcall(function()
+        virtualInput:SendMouseButton(
+            position,
+            Enum.UserInputType.MouseButton2,
+            down,
+            0
+        )
+    end)
+
+    if not ok then
+        Status.Text = "RMB ERROR"
+        warn(err)
+        return false
+    end
+
+    return true
+end
+
+local activeBlue = nil
+local activeRed = nil
+
+Blue.InputBegan:Connect(function(input)
+    if input.UserInputType ~= Enum.UserInputType.Touch then
+        return
+    end
+
+    if activeBlue then return end
+
+    activeBlue = input
+    M1P()
+end)
+
+UIS.InputEnded:Connect(function(input)
+    if input == activeBlue then
+        activeBlue = nil
+        M1R()
+    end
+end)
+
+Red.InputBegan:Connect(function(input)
+    if input.UserInputType ~= Enum.UserInputType.Touch then
+        return
+    end
+
+    if activeRed then return end
+
+    activeRed = input
+
+    if sendRMB(true) then
+        Red.BackgroundColor3 = Color3.fromRGB(150,35,35)
+    end
+end)
+
+UIS.InputEnded:Connect(function(input)
+    if input == activeRed then
+        activeRed = nil
+        sendRMB(false)
+        Red.BackgroundColor3 = Color3.fromRGB(220,55,55)
+    end
+end)
+
+-- =====================================
+-- STATUS PANEL DRAGGING
+-- =====================================
+
+local draggingMain = false
+local mainDragInput
+local mainDragStart
+local mainStartPosition
+
+Title.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Touch then
+        draggingMain = true
+        mainDragInput = input
+        mainDragStart = input.Position
+        mainStartPosition = Main.Position
+    end
+end)
+
+UIS.InputChanged:Connect(function(input)
+    if draggingMain and input == mainDragInput then
+        local delta = input.Position - mainDragStart
+
+        Main.Position = UDim2.new(
+            mainStartPosition.X.Scale,
+            mainStartPosition.X.Offset + delta.X,
+            mainStartPosition.Y.Scale,
+            mainStartPosition.Y.Offset + delta.Y
+        )
+    end
+end)
+
+UIS.InputEnded:Connect(function(input)
+    if input == mainDragInput then
+        draggingMain = false
+        mainDragInput = nil
+    end
+end)
+
+-- =====================================
+-- CUSTOM MOVEMENT JOYSTICK
+-- =====================================
+
+local Joystick = Instance.new("Frame")
+Joystick.Name = "MovementJoystick"
+Joystick.Size = UDim2.fromOffset(140,140)
+Joystick.Position = UDim2.new(0,35,1,-185)
+Joystick.BackgroundColor3 = Color3.fromRGB(75,75,85)
+Joystick.BackgroundTransparency = 0.3
+Joystick.BorderSizePixel = 0
+Joystick.Active = true
+Joystick.Parent = GUI
+corner(Joystick,100)
+
+local Thumb = Instance.new("Frame")
+Thumb.Name = "Thumb"
+Thumb.Size = UDim2.fromOffset(55,55)
+Thumb.Position = UDim2.new(0.5,-27.5,0.5,-27.5)
+Thumb.BackgroundColor3 = Color3.fromRGB(205,210,220)
+Thumb.BackgroundTransparency = 0.1
+Thumb.BorderSizePixel = 0
+Thumb.Parent = Joystick
+corner(Thumb,100)
+
+local joystickTouch = nil
+local moveVector = Vector2.zero
+
+local function updateJoystick(input)
+    local center = Joystick.AbsolutePosition
+        + Joystick.AbsoluteSize / 2
+
+    local delta = Vector2.new(
+        input.Position.X - center.X,
+        input.Position.Y - center.Y
+    )
+
+    local radius = Joystick.AbsoluteSize.X / 2
+    local maxRadius = radius - 27.5
+
+    if delta.Magnitude > maxRadius then
+        delta = delta.Unit * maxRadius
+    end
+
+    Thumb.Position = UDim2.new(
+        0.5, delta.X - 27.5,
+        0.5, delta.Y - 27.5
+    )
+
+    moveVector = Vector2.new(
+        delta.X / maxRadius,
+        delta.Y / maxRadius
+    )
+end
+
+Joystick.InputBegan:Connect(function(input)
+    if input.UserInputType ~= Enum.UserInputType.Touch then
+        return
+    end
+
+    if joystickTouch then return end
+
+    joystickTouch = input
+    updateJoystick(input)
+end)
+
+UIS.InputChanged:Connect(function(input)
+    if input == joystickTouch then
+        updateJoystick(input)
+    end
+end)
+
+local function resetJoystick()
+    joystickTouch = nil
+    moveVector = Vector2.zero
+
+    Thumb.Position = UDim2.new(
+        0.5,-27.5,
+        0.5,-27.5
+    )
+end
+
+UIS.InputEnded:Connect(function(input)
+    if input == joystickTouch then
+        resetJoystick()
+    end
+end)
+
+-- =====================================
+-- SPRINT BUTTON AND SPRINT INPUT STATES
+-- =====================================
+
+local Sprint = Instance.new("TextButton")
+Sprint.Name = "SprintButton"
+Sprint.Size = UDim2.fromOffset(90,75)
+Sprint.Position = UDim2.new(1,-120,1,-175)
+Sprint.BackgroundColor3 = Color3.fromRGB(45,145,85)
+Sprint.BackgroundTransparency = 0.05
+Sprint.Text = "SPRINT"
+Sprint.TextColor3 = Color3.new(1,1,1)
+Sprint.TextSize = 16
+Sprint.Font = Enum.Font.GothamBold
+Sprint.AutoButtonColor = false
+Sprint.Parent = GUI
+corner(Sprint,14)
+
+local SprintDrag = Instance.new("TextButton")
+SprintDrag.Name = "DragHandle"
+SprintDrag.Size = UDim2.new(1,-8,0,20)
+SprintDrag.Position = UDim2.fromOffset(4,3)
+SprintDrag.BackgroundColor3 = Color3.fromRGB(25,80,45)
+SprintDrag.BackgroundTransparency = 0.1
+SprintDrag.Text = "MOVE"
+SprintDrag.TextColor3 = Color3.new(1,1,1)
+SprintDrag.TextSize = 10
+SprintDrag.Font = Enum.Font.GothamBold
+SprintDrag.AutoButtonColor = false
+SprintDrag.BorderSizePixel = 0
+SprintDrag.Parent = Sprint
+corner(SprintDrag,6)
+
+-- Sprint dragging
+local sprintDragging = false
+local sprintDragInput = nil
+local sprintDragStart = nil
+local sprintStartPosition = nil
+
+SprintDrag.InputBegan:Connect(function(input)
+    if input.UserInputType ~= Enum.UserInputType.Touch then
+        return
+    end
+
+    if not dragUnlocked then return end
+    if sprintDragging then return end
+
+    sprintDragging = true
+    sprintDragInput = input
+    sprintDragStart = input.Position
+    sprintStartPosition = Sprint.Position
+end)
+
+UIS.InputChanged:Connect(function(input)
+    if input ~= sprintDragInput then return end
+
+    if not dragUnlocked then
+        sprintDragging = false
+        sprintDragInput = nil
+        return
+    end
+
+    local delta = input.Position - sprintDragStart
+
+    Sprint.Position = UDim2.new(
+        sprintStartPosition.X.Scale,
+        sprintStartPosition.X.Offset + delta.X,
+        sprintStartPosition.Y.Scale,
+        sprintStartPosition.Y.Offset + delta.Y
+    )
+end)
+
+UIS.InputEnded:Connect(function(input)
+    if input == sprintDragInput then
+        sprintDragging = false
+        sprintDragInput = nil
+    end
+end)
+
+-- Separate sprint states
+local sprintTouch = nil
+local manualSprintHeld = false
+local autoSprintHeld = false
+local sprintHeld = false
+
+local keypressFunc = keypress
+local keyreleaseFunc = keyrelease
+
+-- This sends the actual LeftShift state.
+local function sendSprint(down)
+    if sprintHeld == down then return end
+
+    sprintHeld = down
+
+    local sent = false
+
+    if virtualInput then
+        local ok = pcall(function()
+            virtualInput:SendKey(
+                Enum.KeyCode.LeftShift,
+                down
+            )
+        end)
+
+        sent = ok
+    end
+
+    if not sent then
+        if down and type(keypressFunc) == "function" then
+            local ok = pcall(function()
+                keypressFunc(0x10)
+            end)
+            sent = ok
+
+        elseif not down and type(keyreleaseFunc) == "function" then
+            local ok = pcall(function()
+                keyreleaseFunc(0x10)
+            end)
+            sent = ok
+        end
+    end
+
+    if down then
+        Sprint.BackgroundColor3 = Color3.fromRGB(25,95,55)
+    else
+        Sprint.BackgroundColor3 = Color3.fromRGB(45,145,85)
+    end
+
+    if not sent then
+        warn("Could not send LeftShift input")
+    end
+end
+
+-- Manual sprint always has priority.
+local function updateSprint()
+    sendSprint(manualSprintHeld or autoSprintHeld)
+end
+
+-- =====================================
+-- ADVERSARY PROXIMITY DETECTION
+-- =====================================
+
+local AUTO_SPRINT_DISTANCE = 30
+
+local autoSprintSuppressed = false
+local adversaryNearby = false
+
+local function getLocalRoot()
+    local character = Player.Character
+    if not character then return nil end
+
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    local root = character:FindFirstChild("HumanoidRootPart")
+
+    if not humanoid or humanoid.Health <= 0 then
+        return nil
+    end
+
+    return root
+end
+
+local function isAdversaryNearby()
+    local localRoot = getLocalRoot()
+    if not localRoot then return false end
+
+    for _, otherPlayer in ipairs(Players:GetPlayers()) do
+        if otherPlayer ~= Player
+            and otherPlayer.Team
+            and otherPlayer.Team.Name == "Adversaries" then
+
+            local character = otherPlayer.Character
+
+            if character then
+                local humanoid = character:FindFirstChildOfClass("Humanoid")
+                local root = character:FindFirstChild("HumanoidRootPart")
+
+                if humanoid and humanoid.Health > 0 and root then
+                    local distance = (
+                        root.Position - localRoot.Position
+                    ).Magnitude
+
+                    if distance <= AUTO_SPRINT_DISTANCE then
+                        return true
+                    end
+                end
+            end
+        end
+    end
+
+    return false
+end
+
+-- Manual Sprint touch handling
+Sprint.InputBegan:Connect(function(input)
+    if input.UserInputType ~= Enum.UserInputType.Touch then
+        return
+    end
+
+    -- Ignore touches on the MOVE handle.
+    local handlePosition = SprintDrag.AbsolutePosition
+    local handleSize = SprintDrag.AbsoluteSize
+    local touchPosition = input.Position
+
+    local onDragHandle =
+        touchPosition.X >= handlePosition.X
+        and touchPosition.X <= handlePosition.X + handleSize.X
+        and touchPosition.Y >= handlePosition.Y
+        and touchPosition.Y <= handlePosition.Y + handleSize.Y
+
+    if onDragHandle then return end
+    if sprintTouch then return end
+
+    sprintTouch = input
+    manualSprintHeld = true
+
+    -- If an Adversary is currently nearby, manually taking
+    -- control suppresses automatic sprint for this encounter.
+    if adversaryNearby then
+        autoSprintSuppressed = true
+    end
+
+    autoSprintHeld = false
+    updateSprint()
+end)
+
+UIS.InputEnded:Connect(function(input)
+    if input == sprintTouch then
+        sprintTouch = nil
+        manualSprintHeld = false
+
+        -- Releasing manual Sprint while an Adversary is nearby
+        -- suppresses automatic sprint until the area is clear.
+        if adversaryNearby then
+            autoSprintSuppressed = true
+        end
+
+        updateSprint()
+    end
+end)
+
+-- Check proximity continuously.
+local autoSprintConnection = RunService.Heartbeat:Connect(function()
+    local nearby = isAdversaryNearby()
+    adversaryNearby = nearby
+
+    if not nearby then
+        -- The entire encounter has ended.
+        -- Allow automatic sprint to trigger again next time.
+        autoSprintSuppressed = false
+        autoSprintHeld = false
+    elseif manualSprintHeld then
+        -- Manual input takes priority over automatic input.
+        autoSprintSuppressed = true
+        autoSprintHeld = false
+    elseif not autoSprintSuppressed then
+        autoSprintHeld = true
+    else
+        autoSprintHeld = false
+    end
+
+    updateSprint()
+end)
+
+-- =====================================
+-- DRAG LOCK / UNLOCK BUTTON
+-- =====================================
+
+local DragLock = Instance.new("TextButton")
+DragLock.Name = "DragLockButton"
+DragLock.Size = UDim2.fromOffset(105,42)
+DragLock.Position = UDim2.new(1,-120,0.5,0)
+DragLock.BackgroundColor3 = Color3.fromRGB(190,45,45)
+DragLock.Text = "LOCKED"
+DragLock.TextColor3 = Color3.new(1,1,1)
+DragLock.TextSize = 14
+DragLock.Font = Enum.Font.GothamBold
+DragLock.AutoButtonColor = false
+DragLock.Parent = GUI
+corner(DragLock,10)
+
+local function updateDragLock()
+    if dragUnlocked then
+        DragLock.Text = "UNLOCKED"
+        DragLock.BackgroundColor3 = Color3.fromRGB(35,160,75)
+    else
+        DragLock.Text = "LOCKED"
+        DragLock.BackgroundColor3 = Color3.fromRGB(190,45,45)
+    end
+end
+
+DragLock.Activated:Connect(function()
+    dragUnlocked = not dragUnlocked
+    updateDragLock()
+end)
+
+-- =====================================
+-- CHARACTER MOVEMENT
+-- =====================================
+
+local currentHumanoid = nil
+
+local function setupCharacter(character)
+    currentHumanoid = character:WaitForChild("Humanoid")
+end
+
+if Player.Character then
+    setupCharacter(Player.Character)
+end
+
+Player.CharacterAdded:Connect(setupCharacter)
+
+local movementConnection = RunService.RenderStepped:Connect(function()
+    local humanoid = currentHumanoid
+
+    if not humanoid or humanoid.Health <= 0 then
+        return
+    end
+
+    local direction = Vector3.new(
+        moveVector.X,
+        0,
+        moveVector.Y
+    )
+
+    humanoid:Move(direction,true)
+end)
+
+-- =====================================
+-- M BUTTON: TOGGLE ENTIRE INTERFACE
+-- =====================================
+
+local Toggle = Instance.new("TextButton")
+Toggle.Size = UDim2.fromOffset(45,42)
+Toggle.Position = UDim2.new(0,10,0.5,0)
+Toggle.BackgroundColor3 = Color3.fromRGB(40,40,48)
+Toggle.Text = "M"
+Toggle.TextColor3 = Color3.new(1,1,1)
+Toggle.TextSize = 20
+Toggle.Font = Enum.Font.GothamBold
+Toggle.Parent = GUI
+corner(Toggle,10)
+
+local interfaceVisible = true
+
+local function setInterfaceVisible(visible)
+    interfaceVisible = visible
+
+    Main.Visible = visible
+    Blue.Visible = visible
+    Red.Visible = visible
+    Joystick.Visible = visible
+    Sprint.Visible = visible
+    DragLock.Visible = visible
+
+    if not visible then
+        if activeBlue then
+            activeBlue = nil
+            M1R()
+        end
+
+        if activeRed then
+            activeRed = nil
+            sendRMB(false)
+            Red.BackgroundColor3 = Color3.fromRGB(220,55,55)
+        end
+
+        -- Hiding the interface releases manual sprint.
+        -- Automatic sprint remains proximity-controlled.
+        sprintTouch = nil
+        manualSprintHeld = false
+        updateSprint()
+
+        resetJoystick()
+    end
+end
+
+Toggle.Activated:Connect(function()
+    setInterfaceVisible(not interfaceVisible)
+end)
+
+-- =====================================
+-- CLEANUP
+-- =====================================
+
+GUI.Destroying:Connect(function()
+    movementConnection:Disconnect()
+    autoSprintConnection:Disconnect()
+
+    if activeBlue then
+        activeBlue = nil
+        M1R()
+    end
+
+    if activeRed then
+        activeRed = nil
+        sendRMB(false)
+    end
+
+    manualSprintHeld = false
+    autoSprintHeld = false
+    sendSprint(false)
+
+    resetJoystick()
+end)
+
+print("MOBILE CONTROLLER V5 LOADED")
+print("LMB: Independent draggable/resizable button")
+print("RMB: Independent draggable/resizable button")
+print("Sprint: Manual LeftShift with priority")
+print("Auto Sprint: Adversaries within 30 studs")
+print("Manual release: Suppresses auto until area is clear")
+print("Drag system: LOCKED / UNLOCKED")
+print("Movement: Custom joystick")
+print("M: Toggle entire interface")
+
